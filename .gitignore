@@ -1,0 +1,5 @@
+node_modules/
+*.log
+# emf.matter (Matter-Spezifikation, CSA-Lizenz): nie committen, auch nichts daraus Abgeleitetes
+model/clusters.ecore
+model/types.ecore
