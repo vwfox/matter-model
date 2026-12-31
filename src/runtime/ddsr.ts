@@ -32,6 +32,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { documentation, type ClusterInfo } from './model.ts';
+import { Bearer, fetchWithBearer } from './portal.ts';
 
 const VERSION = '1.0.0';
 
@@ -41,6 +42,12 @@ export interface DdsrOptions {
   provider: string;          // ServiceProvider name, one per runtime
   requestor: string;
   idPrefix?: string;         // implementation ids <idPrefix>:<node>/<endpoint> (default matter)
+  specDir?: string;          // where types.ecore and clusters.ecore lie (default the model directory)
+  /** Tokens for the broker (the portal's registry); none at a broker without sign-in. */
+  bearer?: Bearer;
+  /** Callers need a token of this issuer (and audience): a BearerTokenScheme on every REST flavor. */
+  issuer?: string;
+  audience?: string;
 }
 
 /** The operation that broadcasts the state of a cluster. */
@@ -68,6 +75,7 @@ export class DdsrRegistration {
   private readonly services: EPackage;
   private readonly clusters: EPackage;
   private readonly options: DdsrOptions;
+  private readonly bearer: Bearer;
   private readonly resourceSet = new EResourceSetImpl();
   private published: string[] = [];
   /** The payload models, in the order the broker needs them (types before clusters, which refers to it). */
@@ -82,8 +90,9 @@ export class DdsrRegistration {
     this.services = resource.getContents().get(0) as EPackage;
     this.clusters = clusters;
     this.options = options;
+    this.bearer = options.bearer ?? new Bearer(undefined);
     this.payloadModels = ['types.ecore', 'clusters.ecore'].map((file) => {
-      const ecore = readFileSync(join(modelDir, file), 'utf8');
+      const ecore = readFileSync(join(options.specDir ?? modelDir, file), 'utf8');
       return { nsURI: /\snsURI="([^"]+)"/.exec(ecore)![1], ecore };
     });
   }
@@ -151,7 +160,7 @@ export class DdsrRegistration {
   }
 
   private async post(path: string, body: string): Promise<string> {
-    const response = await fetch(this.options.broker + path, {
+    const response = await fetchWithBearer(this.bearer, this.options.broker + path, {
       method: 'POST', body, headers: { 'content-type': 'application/xml', 'x-ddsr-requestor': this.options.requestor },
     });
     const text = await response.text();
@@ -187,6 +196,7 @@ export class DdsrRegistration {
       name: offer.name, version: VERSION, description: offer.description, implementationId: id, serviceInterfaces: interfaces,
       flavors: [this.create('RestFlavor', {
         name: 'rest', kind: 'REST', host: this.options.advertisedHost, basePath: `/nodes/${offer.nodeId}/${offer.endpoint}`, operationFlavors,
+        securitySchemes: this.securitySchemes(),
       })],
       properties: Object.entries({ 'ddsr.provider.lang': 'typescript', ...offer.properties })
         .map(([k, v]) => this.create('StringProperty', { name: k, value: v })),
@@ -235,9 +245,22 @@ export class DdsrRegistration {
     return { contracts: [...clusters.values()].map((c) => `matter.${c.name}`), implementations: this.published.length };
   }
 
+  /** Behind the portal's gateway: callers bring a token of its sign-in, for this application. */
+  private securitySchemes(): EObject[] | undefined {
+    if (!this.options.issuer) return undefined;
+    return [this.create('BearerTokenScheme', {
+      name: 'portal', issuer: this.options.issuer, audiences: this.options.audience ? [this.options.audience] : undefined,
+    })];
+  }
+
+  /** Calls the broker with the token (tag service and the like); a 401 fetches a new token once. */
+  brokerFetch(path: string, init: RequestInit = {}): Promise<Response> {
+    return fetchWithBearer(this.bearer, this.options.broker + path, init);
+  }
+
   /** PUT /models: the broker keeps the Ecore and answers its fingerprint; undefined when it takes no models. */
   private async handInModel(ecore: string): Promise<string | undefined> {
-    const response = await fetch(`${this.options.broker}/models`, {
+    const response = await fetchWithBearer(this.bearer, `${this.options.broker}/models`, {
       method: 'PUT', body: ecore,
       headers: { 'content-type': 'application/xml', accept: 'text/plain', 'x-ddsr-requestor': this.options.requestor },
     });

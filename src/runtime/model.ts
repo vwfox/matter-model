@@ -13,7 +13,7 @@ import {
   EPackageRegistry, EResourceSetImpl, URI,
   type EClass, type EObject, type EPackage, type EStructuralFeature,
 } from '@emfts/core';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const MATTER_ANNOTATION = 'https://iwoms.org/emf/matter';
@@ -81,16 +81,25 @@ export function featuresById(eClass: EClass): Map<number, EStructuralFeature> {
   return out;
 }
 
-export function loadModels(modelDir: string): Models {
+/**
+ * The models: types.ecore and clusters.ecore (emf.matter, the Matter specification: CSA licence, not
+ * published, so not in the image) from specDir, by default the model directory.
+ */
+export function loadModels(modelDir: string, specDir: string = modelDir): Models {
+  for (const file of ['types.ecore', 'clusters.ecore']) {
+    if (!existsSync(join(specDir, file))) {
+      throw new Error(`${join(specDir, file)} is missing: copy types.ecore and clusters.ecore of emf.matter there (not part of the image, CSA licence)`);
+    }
+  }
   const resourceSet = new EResourceSetImpl();
   const load = (uri: string, path: string): EObject => {
     const resource = resourceSet.createResource(URI.createURI(uri));
     (resource as any).loadFromString(readFileSync(path, 'utf8'));
     return resource.getContents().get(0);
   };
-  const types = load('types.ecore', join(modelDir, 'types.ecore')) as EPackage;
+  const types = load('types.ecore', join(specDir, 'types.ecore')) as EPackage;
   EPackageRegistry.INSTANCE.set(types.getNsURI()!, types);
-  const clusters = load('clusters.ecore', join(modelDir, 'clusters.ecore')) as EPackage;
+  const clusters = load('clusters.ecore', join(specDir, 'clusters.ecore')) as EPackage;
 
   const matterCluster = types.getEClassifier('MatterCluster') as EClass;
   const matterCommand = types.getEClassifier('MatterCommand') as EClass;

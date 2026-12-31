@@ -1,0 +1,8 @@
+node_modules
+test
+*.log
+*.bak*
+.git
+model/clusters.ecore
+model/types.ecore
+deploy

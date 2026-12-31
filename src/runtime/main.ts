@@ -44,9 +44,11 @@
  *   MATTER_NET_IF    mDNS interface                     (default eth0.60)
  *   MATTER_LOG_LEVEL matter.js log level                (default info)
  *   MODEL_DIR        model directory                    (default ../../model)
+ *   MATTER_SPEC_DIR  where types.ecore and clusters.ecore of emf.matter lie (default MODEL_DIR; not in the image, CSA licence)
  *   HTTP_PORT        default 8094
  *   DDSR_BROKER      broker REST root; when set, the devices are registered there
  *   DDSR_ADVERTISE   base URL consumers use to reach this API (default http://<first non-local IPv4>:HTTP_PORT)
+ *   DDSR_TOKEN_URI … in the portal: the token of the application's own client, see portal.ts
  *   BLE_HCI          HCI adapter id for commissioning over BLE (the shell: 1); unset: no BLE, only devices on the IP network
  *   DDSR_TAGS_FILE   the tags of the nodes (default <dir of MATTER_STORAGE>/ddsr-tags.json, on the Pi /opt/matter-shell)
  *   THREAD_DATASET   Thread operational dataset (hex) for new Thread devices; default: the one the shell stored
@@ -59,6 +61,7 @@ import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Logger, Seconds, type ClientNode, type Endpoint } from '@matter/main';
 import { MatterController, pairingOptions, type CommissionNetworks } from './controller.ts';
+import { Bearer, portalFromEnv } from './portal.ts';
 import { DdsrRegistration, STATE_CHANGES, implementationId, offered, type OfferedEndpoint } from './ddsr.ts';
 import { loadModels, type ClusterInfo } from './model.ts';
 import { StateEncoder, serveStateChanges, type StateSource } from './state-changes.ts';
@@ -66,13 +69,24 @@ import { COMMISSION_PAGE } from './ui.ts';
 import { TagStore, tagPaths } from './tags.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
-const env = (key: string, fallback: string): string => process.env[key] ?? fallback;
+// an empty value (a package setting left blank) counts as unset
+const env = (key: string, fallback: string): string => process.env[key] || fallback;
 const modelDir = env('MODEL_DIR', join(root, 'model'));
 const port = Number(env('HTTP_PORT', '8094'));
 Logger.level = env('MATTER_LOG_LEVEL', 'info');
 
 let started = Date.now();
-const models = loadModels(modelDir);
+// the Matter specification's models are not in the image: MATTER_SPEC_DIR names where they lie
+const specDir = env('MATTER_SPEC_DIR', modelDir);
+const models = loadModels(modelDir, specDir);
+
+// in the portal: the application's own client names the provider and signs the calls to the broker
+const access = portalFromEnv();
+const providerName = access?.clientId ?? 'matter-runtime';
+/** A call to the broker, with the token in the portal. */
+const brokerFetch = (path: string): Promise<Response> => registration
+  ? registration.brokerFetch(path)
+  : fetch(`${process.env.DDSR_BROKER}${path}`);
 console.log(`model loaded in ${Date.now() - started} ms: ${models.byId.size} clusters`);
 
 const controller = new MatterController(models);
@@ -80,11 +94,12 @@ controller.onChange = (where, value) => console.log(`${where} = ${JSON.stringify
 started = Date.now();
 const storagePath = env('MATTER_STORAGE', '/root/.matter');
 const storeId = env('MATTER_STORE_ID', 'shell-0');
-const bleHci = process.env.BLE_HCI;
+const bleHci = process.env.BLE_HCI || undefined;
 const tagStore = new TagStore(env('DDSR_TAGS_FILE', join(dirname(storagePath), 'ddsr-tags.json')));
 await controller.start({
   storagePath, storeId,
-  netInterface: env('MATTER_NET_IF', 'eth0.60') || undefined,
+  // set but empty: no interface of its own (all of them)
+  netInterface: (process.env.MATTER_NET_IF ?? 'eth0.60') || undefined,
   bleHciId: bleHci !== undefined && bleHci !== '' ? Number(bleHci) : undefined,
 });
 console.log(`controller started in ${Date.now() - started} ms: ${controller.peers.length} commissioned nodes`);
@@ -205,16 +220,16 @@ async function tagStatus(nodeId: string): Promise<Record<string, unknown>> {
   const peer = controller.peer(nodeId);
   if (!peer) throw new HttpError(404, `unknown node ${nodeId}`);
   const broker = process.env.DDSR_BROKER;
-  const requests = broker ? await fetch(`${broker}/tags/requests`).then((r) => (r.ok ? r.text() : '')).catch(() => '') : '';
+  const requests = broker ? await brokerFetch('/tags/requests').then((r) => (r.ok ? r.text() : '')).catch(() => '') : '';
   const endpoints: Record<string, unknown> = {};
   for (const endpoint of controller.endpoints(peer)) {
     const clusters = controller.clusters(endpoint).filter(offered);
     if (!clusters.length) continue;
     // the tag service keys an implementation by provider and contract; all contracts of the endpoint carry the same tags
-    const key = `matter-runtime:${nodeId}/${endpoint.number}/matter.${clusters[0].name}`;
+    const key = `${providerName}:${nodeId}/${endpoint.number}/matter.${clusters[0].name}`;
     let carried: { path: string; origin: string }[] | undefined;
     if (broker) {
-      const xml = await fetch(`${broker}/tags/of?kind=implementation&key=${encodeURIComponent(key)}`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+      const xml = await brokerFetch(`/tags/of?kind=implementation&key=${encodeURIComponent(key)}`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
       if (xml) carried = [...xml.matchAll(/<tags\b([^>]*)\/?>/g)].map((m) => ({
         path: /\spath="([^"]*)"/.exec(m[1])?.[1] ?? '', origin: /\sorigin="([^"]*)"/.exec(m[1])?.[1] ?? 'SOURCE',
       })).filter((t) => t.path);
@@ -358,10 +373,12 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let publishing: Promise<void> = Promise.resolve();
 let lastPublished = '';
 if (process.env.DDSR_BROKER) {
+  if (access) console.log(`DDSR: registering as client ${access.clientId} at ${process.env.DDSR_BROKER}`);
   const ip = Object.values(networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address ?? 'localhost';
   registration = new DdsrRegistration(modelDir, models.clusters, {
     broker: process.env.DDSR_BROKER, advertisedHost: env('DDSR_ADVERTISE', `http://${ip}:${port}`),
-    provider: 'matter-runtime', requestor: 'matter-runtime',
+    provider: providerName, requestor: providerName, specDir,
+    bearer: new Bearer(access), issuer: access?.issuer, audience: access?.audience,
   });
 }
 

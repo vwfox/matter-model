@@ -145,7 +145,7 @@ function showStatus(s) {
 
 async function pollStatus() {
   try {
-    const s = await api('/commission');
+    const s = await api('commission');
     showStatus(s);
     clearTimeout(polling);
     if (s.state === 'running') polling = setTimeout(pollStatus, 1000);
@@ -156,7 +156,7 @@ async function pollStatus() {
 $('form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   try {
-    showStatus(await api('/commission', { code: $('code').value, tags: $('tags').value, wifiSsid: $('ssid').value, wifiPassword: $('pw').value }));
+    showStatus(await api('commission', { code: $('code').value, tags: $('tags').value, wifiSsid: $('ssid').value, wifiPassword: $('pw').value }));
     pollStatus();
   } catch (e) { showStatus({ state: 'failed', message: e.message }); }
 });
@@ -165,7 +165,7 @@ async function share(nodeId, btn) {
   btn.disabled = true;
   const out = $('codes-' + nodeId);
   try {
-    const w = await api('/nodes/' + encodeURIComponent(nodeId) + '/commissioning-window', { seconds: 900 });
+    const w = await api('nodes/' + encodeURIComponent(nodeId) + '/commissioning-window', { seconds: 900 });
     out.innerHTML = 'Code: <b>' + esc(w.manualPairingCode) + '</b><br>QR: ' + esc(w.qrPairingCode) + '<br><span class="muted">open for 15 minutes</span>';
   } catch (e) { out.textContent = e.message; }
   btn.disabled = false;
@@ -177,7 +177,7 @@ const editing = () => [...document.querySelectorAll('.tagedit input')].some((i) 
 async function loadNodes(force) {
   if (!force && editing()) return;
   try {
-    const nodes = await api('/nodes');
+    const nodes = await api('nodes');
     nodes.sort((a, b) => Number(a.nodeId) - Number(b.nodeId));
     $('nodes').innerHTML = nodes.map((n) => {
       const eps = Object.entries(n.endpoints || {}).filter(([e]) => e !== '0')
@@ -199,7 +199,7 @@ async function loadTagState(nodeId) {
   const el = $('tagstate-' + nodeId);
   if (!el) return;
   try {
-    const s = await api('/nodes/' + encodeURIComponent(nodeId) + '/tags');
+    const s = await api('nodes/' + encodeURIComponent(nodeId) + '/tags');
     const chips = new Map();
     for (const [ep, st] of Object.entries(s.endpoints || {})) {
       const carried = new Map((st.carried || []).map((t) => [t.path, t.origin]));
@@ -219,7 +219,7 @@ async function saveTags(nodeId, btn) {
   const input = document.querySelector('input[data-tags="' + CSS.escape(nodeId) + '"]');
   btn.disabled = true;
   try {
-    const r = await api('/nodes/' + encodeURIComponent(nodeId) + '/tags', { tags: input.value }, 'PUT');
+    const r = await api('nodes/' + encodeURIComponent(nodeId) + '/tags', { tags: input.value }, 'PUT');
     input.value = input.dataset.saved = r.tags.join(', ');
     $('tagstate-' + nodeId).textContent = 'saved, registering again …';
     setTimeout(() => loadTagState(nodeId), 4000);
