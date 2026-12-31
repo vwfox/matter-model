@@ -1,4 +1,4 @@
-# The Matter runtime as an image (ghcr.io/vwfox/matter-model), built by build-image.sh for amd64
+# The Matter runtime as an image (ghcr.io/vwfox/matter-controller), built by build-image.sh for amd64
 # and arm64; deploy/Dockerfile is the older way (built on the Pi 3, armv7). Build stage per
 # target platform: the BLE module (@stoprocent/noble, HCI sockets) is native and may need a
 # compiler where no prebuilt binary fits. @emfts/core comes from npm: 0.3.0-next.6 is what

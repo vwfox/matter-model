@@ -6,3 +6,5 @@ test
 model/clusters.ecore
 model/types.ecore
 deploy
+**/*.bak*
+**/*.log

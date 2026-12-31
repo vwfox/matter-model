@@ -18,11 +18,11 @@ test('the portal access reads its secret from the file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'portal-'));
   writeFileSync(join(dir, 'secret'), 'geheim\n');
   const access = portalFromEnv({
-    DDSR_TOKEN_URI: 'http://portal/token', DDSR_CLIENT_ID: 'app-matter-model', DDSR_SECRET_FILE: join(dir, 'secret'),
-    DDSR_ISSUER: 'http://portal/realm', DDSR_AUDIENCE: 'matter-model',
+    DDSR_TOKEN_URI: 'http://portal/token', DDSR_CLIENT_ID: 'app-matter-controller', DDSR_SECRET_FILE: join(dir, 'secret'),
+    DDSR_ISSUER: 'http://portal/realm', DDSR_AUDIENCE: 'matter-controller',
   });
   assert.equal(access?.secret, 'geheim');
-  assert.equal(access?.audience, 'matter-model');
+  assert.equal(access?.audience, 'matter-controller');
   assert.throws(() => portalFromEnv({ DDSR_TOKEN_URI: 'http://portal/token', DDSR_CLIENT_ID: 'x', DDSR_SECRET_FILE: join(dir, 'none') }), /no secret/);
 });
 
@@ -47,9 +47,9 @@ test('in the portal: a token for the broker, a new one after 401, and the scheme
   const original = globalThis.fetch;
   globalThis.fetch = fake;
   try {
-    const access = { tokenUri: 'http://portal/token', clientId: 'app-matter-model', secret: 'geheim', issuer: 'http://portal/realm', audience: 'matter-model' };
+    const access = { tokenUri: 'http://portal/token', clientId: 'app-matter-controller', secret: 'geheim', issuer: 'http://portal/realm', audience: 'matter-controller' };
     const registration = new DdsrRegistration(modelDir, models.clusters, {
-      broker: 'http://broker', advertisedHost: 'http://portal/api/matter-model/api', provider: 'app-matter-model', requestor: 'app-matter-model',
+      broker: 'http://broker', advertisedHost: 'http://portal/api/matter-controller/api', provider: 'app-matter-controller', requestor: 'app-matter-controller',
       bearer: new Bearer(access, fake), issuer: access.issuer, audience: access.audience,
     });
     await registration.publish([{
@@ -62,9 +62,9 @@ test('in the portal: a token for the broker, a new one after 401, and the scheme
     assert.equal(implementation.auth, 'Bearer t2');
     assert.match(implementation.body!, /BearerTokenScheme/);
     assert.match(implementation.body!, /issuer="http:\/\/portal\/realm"/);
-    assert.match(implementation.body!, /audiences="matter-model"/);
-    assert.match(implementation.body!, /host="http:\/\/portal\/api\/matter-model\/api"/);
-    assert.match(implementation.body!, /name="app-matter-model:1\/1"/);
+    assert.match(implementation.body!, /audiences="matter-controller"/);
+    assert.match(implementation.body!, /host="http:\/\/portal\/api\/matter-controller\/api"/);
+    assert.match(implementation.body!, /name="app-matter-controller:1\/1"/);
     const tags = await registration.brokerFetch('/tags/requests');
     assert.equal(tags.status, 200);
     assert.equal(calls.at(-1)!.auth, 'Bearer t2');
